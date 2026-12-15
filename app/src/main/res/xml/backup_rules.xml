@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="database" path="." />
+    <include domain="file" path="receipts/" />
+    <include domain="file" path="bons/" />
+    <include domain="file" path="branding/" />
+</full-backup-content>

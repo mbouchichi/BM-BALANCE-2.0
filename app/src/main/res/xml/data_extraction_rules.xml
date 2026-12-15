@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="database" path="." />
+        <include domain="file" path="receipts/" />
+        <include domain="file" path="bons/" />
+        <include domain="file" path="branding/" />
+    </cloud-backup>
+</data-extraction-rules>

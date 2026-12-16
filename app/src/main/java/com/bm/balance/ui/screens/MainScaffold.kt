@@ -119,6 +119,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -197,6 +199,7 @@ import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 private fun copyUriToInternalFile(context: Context, uri: Uri, subDir: String, prefix: String): String? {
     return try {
@@ -616,6 +619,8 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
     var showClients by remember { mutableStateOf(false) }
     var showSecurity by remember { mutableStateOf(false) }
     var showDriveDialog by remember { mutableStateOf(false) }
+    var showLocalBackupDialog by remember { mutableStateOf(false) }
+    var bilanCatAll by rememberSaveable { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
@@ -630,7 +635,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
     }
 
     val backupExportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
+        ActivityResultContracts.CreateDocument("*/*")
     ) { uri: Uri? -> uri?.let { vm.exportBackup(it) } }
 
     val backupImportLauncher = rememberLauncherForActivityResult(
@@ -668,37 +673,45 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
     Scaffold(
         containerColor = OledBlack,
         bottomBar = {
-            if (detailAdv == null) {
-                Column(
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Transparent)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(OledBlack)
-                        .navigationBarsPadding() // Prevents Android system buttons from overlapping tabs!
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xEB161B21))
+                        .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HorizontalDivider(color = DividerHairline, thickness = 1.dp)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        val items = listOf(
-                            Triple(0, "Accueil", Icons.Outlined.Home),
-                            Triple(1, "Avances", Icons.Outlined.CreditCard),
-                            Triple(2, "Bilan", Icons.Outlined.Assessment),
-                            Triple(3, "Menu", Icons.Outlined.Menu)
-                        )
-                        items.forEach { (idx, label, icon) ->
-                            val active = pagerState.currentPage == idx
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(icon, contentDescription = label, tint = if (active) Color.White else TextMuted, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.height(2.dp))
-                                Text(label, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, color = if (active) Color.White else TextMuted)
-                            }
+                    val items = listOf(
+                        Triple(0, "Accueil", Icons.Outlined.Home),
+                        Triple(1, "Avances", Icons.Outlined.CreditCard),
+                        Triple(2, "Bilan", Icons.Outlined.Assessment),
+                        Triple(3, "Menu", Icons.Outlined.Menu)
+                    )
+                    items.forEach { (idx, label, icon) ->
+                        val active = detailAdv == null && pagerState.currentPage == idx
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (active) Color(0x284F6EF7) else Color.Transparent)
+                                .clickable {
+                                    detailAdvId = null
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(icon, contentDescription = label, tint = if (active) Color.White else TextMuted, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Text(label, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, color = if (active) Color.White else TextMuted)
                         }
                     }
                 }
@@ -715,9 +728,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                 modifier = Modifier
                     .fillMaxSize()
                     .background(OledBlack)
-                    .padding(innerPadding)
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .padding(innerPadding),
                 onBack = { detailAdvId = null },
                 onEdit = { editingAdvance = detailAdv },
                 onAddExpense = { expensePrefill = ExpensePrefill(advanceId = detailAdv.id) },
@@ -728,20 +739,27 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                 onGeneratePdf = {
                     val advExps = expenses.filter { it.advanceId == detailAdv.id && it.deletedAt == null }
                     val advTxs = settlements.filter { it.advanceId == detailAdv.id }
+                    val labels = categories.associate { it.key to it.label }
                     scope.launch {
                         val file = withContext(Dispatchers.IO) {
-                            PdfReportGenerator.generateReleveDeFrais(context, detailAdv, advExps, advTxs, prefs)
+                            PdfReportGenerator.generateReleveDeFrais(context, detailAdv, advExps, advTxs, prefs, labels)
                         }
                         shareFile(file, "application/pdf")
                     }
                 },
                 onGenerateJustif = {
                     val advExps = expenses.filter { it.advanceId == detailAdv.id && it.deletedAt == null }
-                    scope.launch {
-                        val file = withContext(Dispatchers.IO) {
-                            PdfReportGenerator.generateJustificatifsPdf(context, detailAdv, advExps)
+                    val hasAnyPhoto = advExps.any { it.hasTicket && !it.receiptPhotoPath.isNullOrBlank() && File(it.receiptPhotoPath).exists() }
+                    if (!hasAnyPhoto) {
+                        vm.showToast("Aucune photo de ticket enregistrée sur cette avance.")
+                    } else {
+                        val labels = categories.associate { it.key to it.label }
+                        scope.launch {
+                            val file = withContext(Dispatchers.IO) {
+                                PdfReportGenerator.generateJustificatifsPdf(context, detailAdv, advExps, labels)
+                            }
+                            shareFile(file, "application/pdf")
                         }
-                        shareFile(file, "application/pdf")
                     }
                 }
             )
@@ -771,63 +789,65 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                         LaunchedEffect(activeHomeAdv?.id) {
                             if (activeHomeAdv != null) currentHomeAdvId = activeHomeAdv.id
                         }
-                        LazyColumn(
+                        Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        colors = listOf(Color(0x554361EE), Color(0x221E307A), OledBlack),
-                                        endY = 560f
+                                        colors = listOf(Color(0xFF101936), Color(0xFF060A16), OledBlack),
+                                        endY = 520f
                                     )
                                 )
-                                .statusBarsPadding(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                         ) {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val firstName = prefs.fullName.trim().split(" ").firstOrNull().orEmpty()
-                                    Text(
-                                        if (firstName.isNotBlank()) "Bonjour, $firstName" else "BM-BALANCE",
-                                        fontSize = 23.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { showQuickAdd = true }) {
-                                            Icon(Icons.Outlined.Add, contentDescription = "Ajouter", tint = Color.White)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val firstName = prefs.fullName.trim().split(" ").firstOrNull().orEmpty()
+                                Text(
+                                    if (firstName.isNotBlank()) "Bonjour, $firstName" else "BM-BALANCE",
+                                    fontSize = 23.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showQuickAdd = true }) {
+                                        Icon(Icons.Outlined.Add, contentDescription = "Ajouter", tint = Color.White)
+                                    }
+                                    Box {
+                                        IconButton(onClick = {
+                                            showNotifications = true
+                                        }) {
+                                            Icon(Icons.Outlined.Notifications, contentDescription = "Notifications", tint = Color.White)
                                         }
-                                        Box {
-                                            IconButton(onClick = {
-                                                showNotifications = true
-                                            }) {
-                                                Icon(Icons.Outlined.Notifications, contentDescription = "Notifications", tint = Color.White)
-                                            }
-                                            if (totalMissing > 0) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .offset(x = (-6).dp, y = 6.dp)
-                                                        .size(18.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFFEF4444)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        if (totalMissing > 9) "9+" else "$totalMissing",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White
-                                                    )
-                                                }
+                                        if (totalMissing > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = (-6).dp, y = 6.dp)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFEF4444)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    if (totalMissing > 9) "9+" else "$totalMissing",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
+                            ) {
 
                             if (openAdvs.isEmpty()) {
                                 item {
@@ -988,13 +1008,14 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                     }
                                 }
                             }
+                            }
                         }
                     }
 
                     1 -> {
                         // AVANCES (#15 mockup: divider, progress bars, closed check icon, Reste/À récupérer/Soldée)
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize().background(OledBlack).statusBarsPadding(),
+                            modifier = Modifier.fillMaxSize().background(OledBlack),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                         ) {
                             item {
@@ -1123,14 +1144,16 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                         val restitutionTxs = settlements.filter { it.type == "restitution" }
                         val reimbursementTxs = settlements.filter { it.type == "reimbursement" }
                         val advMap = advances.associateBy { it.id }
-                        val byCat = liveExps.groupBy { it.categoryKey }.mapValues { e -> e.value.sumOf { it.amount } }.entries.sortedByDescending { it.value }
+                        val closedIds = closedAdvs.map { it.id }.toSet()
+                        val catSourceExps = if (bilanCatAll) liveExps else liveExps.filter { it.advanceId in closedIds }
+                        val byCat = catSourceExps.groupBy { it.categoryKey }.mapValues { e -> e.value.sumOf { it.amount } }.entries.sortedByDescending { it.value }
                         val catTotal = byCat.sumOf { it.value }
                         val net = totalIOwe - totalOwed
                         val totalRestituted = restitutionTxs.sumOf { it.amount }
                         val totalReimbursed = reimbursementTxs.sumOf { it.amount }
 
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize().background(OledBlack).statusBarsPadding(),
+                            modifier = Modifier.fillMaxSize().background(OledBlack),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                         ) {
                             item {
@@ -1259,7 +1282,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                                         }
                                                         Text(fmtDh(owed), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = StatusCoral, modifier = Modifier.padding(end = 10.dp))
                                                         Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x28F87171)).clickable { showSettlementForAdv = adv }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                                            Text("Remboursé", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = StatusCoral)
+                                                            Text("Rembourser", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = StatusCoral)
                                                         }
                                                     }
                                                     if (idx < owedList.lastIndex) HorizontalDivider(color = DividerHairline, thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
@@ -1322,7 +1345,19 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                             Column(modifier = Modifier.padding(16.dp)) {
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     Text("Répartition par catégorie", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                                                    Text(fmtDh(catTotal), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(999.dp))
+                                                                .background(SurfaceInput)
+                                                                .border(1.dp, DividerHairline, RoundedCornerShape(999.dp))
+                                                                .clickable { bilanCatAll = !bilanCatAll }
+                                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        ) {
+                                                            Text(if (bilanCatAll) "Toutes" else "Soldées", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = AccentPeriwinkle)
+                                                        }
+                                                        Text(fmtDh(catTotal), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                                    }
                                                 }
                                                 Spacer(Modifier.height(10.dp))
                                                 if (catTotal <= 0.0) {
@@ -1336,7 +1371,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                                     Spacer(Modifier.height(12.dp))
                                                     byCat.forEachIndexed { idx, (key, sum) ->
                                                         val segColor = CategoryChartPalette[idx % CategoryChartPalette.size]
-                                                        val pct = ((sum / catTotal) * 100.0).toInt()
+                                                        val pct = ((sum / catTotal) * 100.0).roundToInt()
                                                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1402,7 +1437,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                     else -> {
                         // MENU (proper icons — NO '#' Tag icons!)
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize().background(OledBlack).statusBarsPadding(),
+                            modifier = Modifier.fillMaxSize().background(OledBlack),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                         ) {
                             item {
@@ -1450,7 +1485,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                         iconContent = { Icon(Icons.Outlined.Save, contentDescription = null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp)) },
                                         title = "Sauvegarde sur téléphone",
                                         subtitle = "Enregistrer ou restaurer une copie",
-                                        onClick = { backupExportLauncher.launch("BM-BALANCE-sauvegarde.zip") }
+                                        onClick = { showLocalBackupDialog = true }
                                     )
                                     ThinQListRow(
                                         iconBg = Color(0x28F87171),
@@ -1463,7 +1498,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                 }
                                 Spacer(Modifier.height(22.dp))
                                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Text("BM-BALANCE · Version 2.0.0", fontSize = 11.5.sp, color = TextMuted)
+                                    Text("BM-BALANCE · Version 2.0.1", fontSize = 11.5.sp, color = TextMuted)
                                 }
                             }
                         }
@@ -1474,6 +1509,29 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
     }
 
     // --- DIALOGS ---
+
+    if (showLocalBackupDialog) {
+        ThinQModalDialog(title = "Sauvegarde sur téléphone", onDismiss = { showLocalBackupDialog = false }) {
+            Text(
+                "Enregistre une archive .zip complète (avances, dépenses et photos) sur ton téléphone, ou restaure une sauvegarde existante.",
+                fontSize = 13.sp,
+                color = TextSecondary
+            )
+            Spacer(Modifier.height(14.dp))
+            ThinQDialogButtons(
+                cancelText = "Restaurer",
+                confirmText = "Enregistrer (.zip)",
+                onCancel = {
+                    showLocalBackupDialog = false
+                    backupImportLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
+                },
+                onConfirm = {
+                    showLocalBackupDialog = false
+                    backupExportLauncher.launch("BM-BALANCE-sauvegarde.zip")
+                }
+            )
+        }
+    }
 
     if (showNotifications) {
         val openMissingAdvs = advances.filter { it.status == "open" && vm.statsFor(it).missingTickets > 0 }
@@ -1780,7 +1838,7 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                         iconBg = Color(0x282DD4BF),
                         iconContent = { Icon(Icons.Outlined.Info, contentDescription = null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp)) },
                         title = "À propos de BM-BALANCE",
-                        subtitle = "Version 2.0.0",
+                        subtitle = "Version 2.0.1",
                         showDivider = false,
                         onClick = { showAbout = true }
                     )
@@ -1907,9 +1965,11 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val trashCat = categories.find { it.key == e.categoryKey }?.label ?: e.categoryKey
+                                val trashAdvRef = advances.find { it.id == e.advanceId }?.ref
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(fmtDh(e.amount), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    Text("${fmtDmy(e.dateIso)}${if (e.motif.isNotBlank()) " · ${e.motif}" else ""}", color = TextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${fmtDh(e.amount)} · $trashCat", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${fmtDmy(e.dateIso)}${if (trashAdvRef != null) " · Avance #$trashAdvRef" else ""}${if (e.motif.isNotBlank()) " · ${e.motif}" else ""}", color = TextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box(
                                     modifier = Modifier
@@ -2384,7 +2444,7 @@ private fun AdvanceDetailScreen(
                 StatTile(
                     if (st.rest < 0) "À RÉCUPÉRER" else "RESTE",
                     fmtDh(abs(st.rest)),
-                    if (st.rest < 0) StatusCoral else if (abs(st.rest) < 0.01) Color(0xFF4ADE80) else AccentIndigo,
+                    if (st.rest < 0) StatusCoral else Color(0xFF4ADE80),
                     Modifier.weight(1f)
                 )
                 StatTile("SANS TICKET", "${st.missingTickets}", if (st.missingTickets > 0) StatusAmber else Color(0xFF4ADE80), Modifier.weight(1f))
@@ -2470,7 +2530,7 @@ private fun AdvanceDetailScreen(
                 ) {
                     Icon(Icons.Outlined.Image, contentDescription = null, tint = AccentPeriwinkle, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Justificatifs (${expenses.count { it.hasTicket }})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1)
+                    Text("Justificatifs (${expenses.count { it.hasTicket && !it.receiptPhotoPath.isNullOrBlank() }})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1)
                 }
             }
         }
@@ -3101,6 +3161,12 @@ private fun ExpenseEditorDialog(
     var hasTicket by remember { mutableStateOf(existing?.hasTicket ?: prefill?.hasTicket ?: true) }
     val receiptPath = existing?.receiptPhotoPath ?: prefill?.receiptPath
     var showExpDatePicker by remember { mutableStateOf(false) }
+    val amountFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (existing == null && prefill?.amount == null) {
+            amountFocus.requestFocus()
+        }
+    }
 
     if (showExpDatePicker) {
         ThinQDatePickerDialog(initialIso = dateIso, onDismiss = { showExpDatePicker = false }) { picked ->
@@ -3109,7 +3175,14 @@ private fun ExpenseEditorDialog(
         }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(24.dp)).background(SurfaceDialog).border(1.dp, DividerHairline, RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 84.dp),
+            contentAlignment = Alignment.Center
+        ) {
+        Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(SurfaceDialog).border(1.dp, DividerHairline, RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(20.dp)) {
             ThinQDialogHeader(title = if (existing == null) "Nouvelle dépense" else "Modifier la dépense", onClose = onDismiss)
             Text("Avance #${advance.ref}", fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(top = 2.dp))
             if (!receiptPath.isNullOrBlank()) {
@@ -3133,7 +3206,7 @@ private fun ExpenseEditorDialog(
                     onValueChange = { amountStr = it },
                     placeholder = "0.00",
                     keyboardType = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).focusRequester(amountFocus)
                 )
                 ThinQDateField(
                     label = "Date",
@@ -3160,12 +3233,34 @@ private fun ExpenseEditorDialog(
             ThinQField(label = "Motif", value = motif, onValueChange = { motif = it }, placeholder = "Ex. Plein gasoil autoroute")
             Spacer(Modifier.height(8.dp))
             ThinQField(label = "Client / Lieu", value = client, onValueChange = { client = it }, placeholder = "Ex. Nom du client ou lieu")
-            if (clients.isNotEmpty() && client.isBlank()) {
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    clients.take(6).forEach { cl ->
-                        Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(SurfaceInput).clickable { client = cl.name }.padding(horizontal = 9.dp, vertical = 4.dp)) {
-                            Text(cl.name, fontSize = 11.sp, color = AccentPeriwinkle)
+            val matchingClients = remember(client, clients) {
+                val q = client.trim()
+                if (q.isEmpty()) emptyList()
+                else clients.filter {
+                    it.name.contains(q, ignoreCase = true) && !it.name.equals(q, ignoreCase = true)
+                }.sortedByDescending { it.name.startsWith(q, ignoreCase = true) }.take(5)
+            }
+            if (matchingClients.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceInput)
+                        .border(1.dp, DividerHairline, RoundedCornerShape(12.dp))
+                ) {
+                    matchingClients.forEachIndexed { idx, cl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { client = cl.name }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(cl.name, fontSize = 13.sp, color = TextPrimary)
+                        }
+                        if (idx < matchingClients.lastIndex) {
+                            HorizontalDivider(color = DividerHairline, thickness = 1.dp)
                         }
                     }
                 }
@@ -3199,6 +3294,7 @@ private fun ExpenseEditorDialog(
                     onSave(model)
                 }
             )
+        }
         }
     }
 }
@@ -3310,7 +3406,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
             Text("BM-BALANCE", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Version 2.0.0 ·", fontSize = 12.sp, color = TextMuted)
+                Text("Version 2.0.1 ·", fontSize = 12.sp, color = TextMuted)
                 Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x286B8AFF)).padding(horizontal = 10.dp, vertical = 3.dp)) {
                     Text("100 % hors ligne", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentPeriwinkle)
                 }

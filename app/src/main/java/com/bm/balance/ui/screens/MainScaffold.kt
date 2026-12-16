@@ -1511,25 +1511,37 @@ fun BmBalanceMainScreen(vm: MainViewModel, onToggleFlagSecure: (Boolean) -> Unit
     // --- DIALOGS ---
 
     if (showLocalBackupDialog) {
-        ThinQModalDialog(title = "Sauvegarde sur téléphone", onDismiss = { showLocalBackupDialog = false }) {
-            Text(
-                "Enregistre une archive .zip complète (avances, dépenses et photos) sur ton téléphone, ou restaure une sauvegarde existante.",
-                fontSize = 13.sp,
-                color = TextSecondary
-            )
-            Spacer(Modifier.height(14.dp))
-            ThinQDialogButtons(
-                cancelText = "Restaurer",
-                confirmText = "Enregistrer (.zip)",
-                onCancel = {
-                    showLocalBackupDialog = false
-                    backupImportLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
-                },
-                onConfirm = {
-                    showLocalBackupDialog = false
-                    backupExportLauncher.launch("BM-BALANCE-sauvegarde.zip")
-                }
-            )
+        Dialog(onDismissRequest = { showLocalBackupDialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(SurfaceDialog)
+                    .border(1.dp, DividerHairline, RoundedCornerShape(24.dp))
+                    .padding(20.dp)
+            ) {
+                ThinQDialogHeader(title = "Sauvegarde sur téléphone", onClose = { showLocalBackupDialog = false })
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Enregistre une archive .zip complète (avances, dépenses et photos) sur ton téléphone, ou restaure une sauvegarde existante.",
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(14.dp))
+                ThinQDialogButtons(
+                    cancelText = "Restaurer",
+                    confirmText = "Enregistrer (.zip)",
+                    onCancel = {
+                        showLocalBackupDialog = false
+                        backupImportLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
+                    },
+                    onConfirm = {
+                        showLocalBackupDialog = false
+                        backupExportLauncher.launch("BM-BALANCE-sauvegarde.zip")
+                    }
+                )
+            }
         }
     }
 
